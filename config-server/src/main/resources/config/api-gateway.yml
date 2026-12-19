@@ -1,0 +1,10 @@
+# Gateway-specific overrides for environments that import the Config Server.
+# Safe local defaults remain in api-gateway/src/main/resources/application.yml.
+app:
+  gateway:
+    trust-forwarded-headers: false
+
+logging:
+  level:
+    com.bookmyshow.gateway: INFO
+    org.springframework.cloud.gateway: INFO

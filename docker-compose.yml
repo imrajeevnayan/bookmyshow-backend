@@ -1,0 +1,259 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: bms-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-bookmyshow}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bookmyshow_local}
+      POSTGRES_DB: ${POSTGRES_DB:-bookmyshow}
+      TZ: UTC
+      PGTZ: UTC
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./infrastructure/docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-bookmyshow} -d ${POSTGRES_DB:-bookmyshow}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      - bookmyshow-net
+
+  redis-locks:
+    image: redis:7.4-alpine
+    container_name: bms-redis-locks
+    command: ["redis-server", "/usr/local/etc/redis/redis-locks.conf"]
+    ports:
+      - "6380:6379"
+    volumes:
+      - ./infrastructure/redis/redis-locks.conf:/usr/local/etc/redis/redis-locks.conf:ro
+      - redis-locks-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "6379", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      - bookmyshow-net
+
+  redis-cache:
+    image: redis:7.4-alpine
+    container_name: bms-redis-cache
+    command: ["redis-server", "/usr/local/etc/redis/redis-cache.conf"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - ./infrastructure/redis/redis-cache.conf:/usr/local/etc/redis/redis-cache.conf:ro
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "6379", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      - bookmyshow-net
+
+  kafka:
+    image: apache/kafka:3.9.0
+    container_name: bms-kafka
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:29092,CONTROLLER://0.0.0.0:29093,PLAINTEXT_HOST://0.0.0.0:9092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:29093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+    ports:
+      - "9092:9092"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:29092 >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+      start_period: 20s
+    networks:
+      - bookmyshow-net
+
+  kafka-init:
+    image: apache/kafka:3.9.0
+    container_name: bms-kafka-init
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/bash", "/scripts/init-topics.sh"]
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+    volumes:
+      - ./infrastructure/kafka/init-topics.sh:/scripts/init-topics.sh:ro
+    networks:
+      - bookmyshow-net
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.17.0
+    container_name: bms-elasticsearch
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      xpack.security.http.ssl.enabled: "false"
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+      TZ: UTC
+    ports:
+      - "9200:9200"
+    volumes:
+      - elasticsearch-data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9200/_cluster/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    networks:
+      - bookmyshow-net
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.62.0
+    container_name: bms-jaeger
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports:
+      - "16686:16686"
+      - "4317:4317"
+      - "4318:4318"
+    networks:
+      - bookmyshow-net
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: bms-prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --web.enable-lifecycle
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./infrastructure/monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    networks:
+      - bookmyshow-net
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    container_name: bms-grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-bookmyshow_local}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./infrastructure/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    networks:
+      - bookmyshow-net
+
+  discovery-server:
+    build:
+      context: .
+      dockerfile: discovery-server/Dockerfile
+    container_name: bms-discovery-server
+    environment:
+      SERVER_PORT: 8761
+      EUREKA_REGISTER: "false"
+      EUREKA_FETCH_REGISTRY: "false"
+    ports:
+      - "8761:8761"
+    networks:
+      - bookmyshow-net
+
+  config-server:
+    build:
+      context: .
+      dockerfile: config-server/Dockerfile
+    container_name: bms-config-server
+    depends_on:
+      - discovery-server
+    environment:
+      SERVER_PORT: 8888
+      EUREKA_DEFAULT_ZONE: http://discovery-server:8761/eureka/
+      EUREKA_REGISTER: "true"
+    ports:
+      - "8888:8888"
+    networks:
+      - bookmyshow-net
+
+  user-service:
+    build:
+      context: .
+      dockerfile: user-service/Dockerfile
+    container_name: bms-user-service
+    depends_on:
+      postgres:
+        condition: service_healthy
+      discovery-server:
+        condition: service_started
+    environment:
+      SERVER_PORT: 8081
+      USER_DB_URL: jdbc:postgresql://postgres:5432/user_db
+      USER_DB_USERNAME: ${POSTGRES_USER:-bookmyshow}
+      USER_DB_PASSWORD: ${POSTGRES_PASSWORD:-bookmyshow_local}
+      EUREKA_DEFAULT_ZONE: http://discovery-server:8761/eureka/
+      JWT_ISSUER: https://user-service.bookmyshow.local
+      JWT_AUDIENCE: bookmyshow-api
+      JWT_KEY_ID: ${JWT_KEY_ID:-user-service-key-1}
+      JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY:-}
+      NOTIFICATION_SERVICE_CLIENT_SECRET: ${NOTIFICATION_SERVICE_CLIENT_SECRET:-local-notification-service-secret}
+    ports:
+      - "8081:8081"
+    networks:
+      - bookmyshow-net
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: api-gateway/Dockerfile
+    container_name: bms-api-gateway
+    depends_on:
+      - discovery-server
+      - config-server
+      - redis-cache
+      - user-service
+    environment:
+      SERVER_PORT: 8080
+      EUREKA_DEFAULT_ZONE: http://discovery-server:8761/eureka/
+      REDIS_HOST: redis-cache
+      REDIS_PORT: 6379
+      JWKS_URI: http://user-service:8081/.well-known/jwks.json
+      JWT_ISSUER: https://user-service.bookmyshow.local
+      JWT_AUDIENCE: bookmyshow-api
+      CORS_ALLOWED_ORIGINS: http://localhost:3000,http://localhost:5173
+    ports:
+      - "8080:8080"
+    networks:
+      - bookmyshow-net
+
+volumes:
+  postgres-data:
+  redis-locks-data:
+  kafka-data:
+  elasticsearch-data:
+  prometheus-data:
+  grafana-data:
+
+networks:
+  bookmyshow-net:
+    driver: bridge

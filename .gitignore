@@ -1,0 +1,27 @@
+# Maven output
+target/
+!.mvn/wrapper/maven-wrapper.jar
+dependency-reduced-pom.xml
+
+# IDE / OS
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.settings/
+.classpath
+.project
+.DS_Store
+Thumbs.db
+
+# Runtime / local configuration
+.env
+*.log
+logs/
+*.pid
+
+# Build and coverage reports
+**/target/
+**/jacoco.exec
+**/site/

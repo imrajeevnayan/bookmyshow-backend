@@ -1,0 +1,9 @@
+.git
+.idea
+.vscode
+**/target
+**/.env
+**/*.log
+docs
+agent.md
+infrastructure/monitoring

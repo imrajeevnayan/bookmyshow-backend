@@ -1,0 +1,145 @@
+server:
+  port: ${SERVER_PORT:8080}
+  shutdown: graceful
+
+spring:
+  application:
+    name: api-gateway
+  main:
+    web-application-type: reactive
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 500ms
+      connect-timeout: 500ms
+  cloud:
+    discovery:
+      enabled: ${DISCOVERY_ENABLED:true}
+    gateway:
+      server:
+        webflux:
+          httpclient:
+            connect-timeout: 1000
+            response-timeout: 10s
+          discovery:
+            locator:
+              enabled: false
+    service-registry:
+      auto-registration:
+        enabled: ${EUREKA_REGISTER:true}
+
+eureka:
+  client:
+    register-with-eureka: ${EUREKA_REGISTER:true}
+    fetch-registry: ${EUREKA_FETCH_REGISTRY:true}
+    service-url:
+      defaultZone: ${EUREKA_DEFAULT_ZONE:http://localhost:8761/eureka/}
+  instance:
+    prefer-ip-address: true
+
+app:
+  gateway:
+    trust-forwarded-headers: ${TRUST_FORWARDED_HEADERS:false}
+  security:
+    jwks-uri: ${JWKS_URI:http://localhost:8081/.well-known/jwks.json}
+    issuer: ${JWT_ISSUER:https://user-service.bookmyshow.local}
+    audience: ${JWT_AUDIENCE:bookmyshow-api}
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173}
+    allowed-methods: GET,POST,PUT,PATCH,DELETE,OPTIONS
+    allowed-headers: Authorization,Content-Type,Accept,Idempotency-Key,If-Match,X-Correlation-Id,X-Provider-Signature,X-Provider-Timestamp,X-Provider-Event-Id
+    exposed-headers: X-Correlation-Id,Idempotency-Replayed,ETag,Retry-After,X-RateLimit-Limit,X-RateLimit-Remaining,X-RateLimit-Reset,RateLimit-Policy
+    max-age: 3600
+  rate-limit:
+    enabled: ${RATE_LIMIT_ENABLED:true}
+    fallback-enabled: ${RATE_LIMIT_FALLBACK_ENABLED:true}
+    rules:
+      - id: auth-login
+        methods: ["POST"]
+        path-pattern: "/api/v1/users/login"
+        limit: 5
+        window-seconds: 60
+        scope: IP
+      - id: auth-register
+        methods: ["POST"]
+        path-pattern: "/api/v1/users/register"
+        limit: 10
+        window-seconds: 60
+        scope: IP
+      - id: auth-refresh
+        methods: ["POST"]
+        path-pattern: "/api/v1/users/refresh"
+        limit: 20
+        window-seconds: 60
+        scope: IP
+      - id: payment-webhook
+        methods: ["POST"]
+        path-pattern: "/api/v1/payments/webhooks"
+        limit: 300
+        window-seconds: 60
+        scope: IP
+      - id: seat-lock
+        methods: ["POST"]
+        path-pattern: "/api/v1/seat-locks"
+        limit: 20
+        window-seconds: 60
+        scope: AUTO
+      - id: booking
+        methods: ["*"]
+        path-pattern: "/api/v1/bookings/**"
+        limit: 30
+        window-seconds: 60
+        scope: AUTO
+      - id: payment
+        methods: ["*"]
+        path-pattern: "/api/v1/payments/**"
+        limit: 20
+        window-seconds: 60
+        scope: AUTO
+      - id: search
+        methods: ["GET"]
+        path-pattern: "/api/v1/search/**"
+        limit: 60
+        window-seconds: 60
+        scope: AUTO
+      - id: general
+        methods: ["*"]
+        path-pattern: "/**"
+        limit: 300
+        window-seconds: 60
+        scope: AUTO
+
+management:
+  health:
+    redis:
+      # The gateway rate limiter falls back in-memory when Redis is down, so Redis
+      # availability must not pull healthy gateway instances out of rotation.
+      # Alert on Redis rate-limiter fallback logs/metrics instead.
+      enabled: ${REDIS_HEALTH_ENABLED:false}
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus,gateway
+  endpoint:
+    health:
+      probes:
+        enabled: true
+    gateway:
+      access: unrestricted
+  metrics:
+    tags:
+      application: ${spring.application.name}
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING_PROBABILITY:0.1}
+  otlp:
+    tracing:
+      endpoint: ${MANAGEMENT_OTLP_TRACING_ENDPOINT:http://localhost:4318/v1/traces}
+
+logging:
+  level:
+    root: INFO
+    com.bookmyshow.gateway: INFO
